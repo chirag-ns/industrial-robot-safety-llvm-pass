@@ -92,34 +92,35 @@ The project is separated into two independent pipelines that share the target ro
 
 ```mermaid
 flowchart TB
-    subgraph PluginBuild["1. Pass Plugin Build"]
+    subgraph PluginBuild [Step 1 - Pass Plugin Build]
         PassSrc["RobotSafetyPass.cpp"]
         LLVMConfig["llvm-config flags and libs"]
-        PassSO["RobotSafetyPass.so (ELF shared plugin)"]
+        PassSO["RobotSafetyPass.so"]
         PassSrc --> PassSO
         LLVMConfig --> PassSO
     end
 
-    subgraph IRGen["2. IR Generation"]
+    subgraph IRGen [Step 2 - IR Generation]
         RobotSrc["robot.cpp"]
-        RobotIR["robot.ll (LLVM IR module)"]
-        RobotSrc -->|"clang++ -O0 -fno-inline -S -emit-llvm"| RobotIR
+        RobotIR["robot.ll"]
+        RobotSrc -->|emit LLVM IR| RobotIR
     end
 
-    subgraph Analysis["3. Static Analysis"]
-        OptTool["opt (-passes=robot-safety)"]
-        Diagnostics["Diagnostics on stderr (SAFE / WARNING)"]
-        PassSO -->|"-load-pass-plugin"| OptTool
-        RobotIR --> OptTool
+    subgraph Analysis [Step 3 - Static Analysis]
+        OptTool["opt with robot-safety pass"]
+        Diagnostics["stderr: SAFE or WARNING"]
         OptTool --> Diagnostics
     end
 
-    subgraph Runtime["4. Runtime Build and Execution"]
+    subgraph Runtime [Step 4 - Runtime Build and Run]
         RobotBin["robot executable"]
-        Console["Console output on stdout"]
-        RobotSrc -->|"clang++ -O0 -fno-inline"| RobotBin
+        Console["stdout: simulated output"]
         RobotBin --> Console
     end
+
+    PassSO -->|load pass plugin| OptTool
+    RobotIR --> OptTool
+    RobotSrc -->|compile binary| RobotBin
 ```
 
 ---
@@ -130,18 +131,18 @@ The sequence below illustrates the end-to-end compilation, plugin loading, IR in
 
 ```mermaid
 flowchart LR
-    A["robot.cpp"] --> B["Clang Frontend (-O0 -fno-inline -S -emit-llvm)"]
+    A["robot.cpp"] --> B["Clang emit LLVM IR"]
     B --> C["robot.ll"]
-    D["RobotSafetyPass.cpp"] --> E["clang++ -fPIC -shared + llvm-config"]
+    D["RobotSafetyPass.cpp"] --> E["clang++ shared plugin"]
     E --> F["RobotSafetyPass.so"]
-    C --> G["opt -load-pass-plugin=./RobotSafetyPass.so -passes=robot-safety -disable-output"]
+    C --> G["opt loads plugin and runs robot-safety"]
     F --> G
-    G --> H["llvmGetPassPluginInfo() registers 'robot-safety'"]
-    H --> I["RobotSafetyPass::run(Module, ModuleAnalysisManager)"]
-    I --> J["Report SAFE / WARNING to stderr"]
-    A --> K["clang++ -O0 -fno-inline -o robot"]
-    K --> L["./robot"]
-    L --> M["Simulated Robot Output"]
+    G --> H["llvmGetPassPluginInfo registers robot-safety"]
+    H --> I["RobotSafetyPass run on Module"]
+    I --> J["Report SAFE or WARNING to stderr"]
+    A --> K["clang++ compile robot executable"]
+    K --> L["Run robot binary"]
+    L --> M["Simulated robot output"]
 ```
 
 ---
@@ -303,26 +304,26 @@ The resulting `robot.ll` file is **164 lines** long and contains type definition
 
 ```mermaid
 flowchart TD
-    Start(["Enter RobotSafetyPass::run(M, AM)"]) --> NextFunc{"More functions F in Module M?"}
-    NextFunc -- "No" --> ReturnAll(["Return PreservedAnalyses::all()"])
-    NextFunc -- "Yes" --> IsDecl{"F.isDeclaration()?"}
-    IsDecl -- "Yes" --> NextFunc
-    IsDecl -- "No" --> NameMatch{"F.getName().contains('moveRobot')?"}
-    NameMatch -- "No" --> NextFunc
-    NameMatch -- "Yes" --> InitFlag["emergencyStopFound = false"]
-    InitFlag --> ScanIR["For each BasicBlock BB in F, for each Instruction I in BB"]
-    ScanIR --> IsCall{"dyn_cast CallBase(&I) succeeds?"}
-    IsCall -- "No" --> MoreInst{"More instructions?"}
-    IsCall -- "Yes" --> GetCallee["Called = Call->getCalledFunction()"]
-    GetCallee --> CheckName{"Called != nullptr and Called->getName() == 'emergency_stop_check'?"}
-    CheckName -- "Yes" --> SetTrue["emergencyStopFound = true"]
-    CheckName -- "No" --> MoreInst
+    Start(["Enter RobotSafetyPass run"]) --> NextFunc{"More functions in Module M?"}
+    NextFunc -->|No| ReturnAll(["Return PreservedAnalyses all"])
+    NextFunc -->|Yes| IsDecl{"F isDeclaration?"}
+    IsDecl -->|Yes| NextFunc
+    IsDecl -->|No| NameMatch{"Name contains moveRobot?"}
+    NameMatch -->|No| NextFunc
+    NameMatch -->|Yes| InitFlag["emergencyStopFound = false"]
+    InitFlag --> ScanIR["Loop BasicBlocks and Instructions"]
+    ScanIR --> IsCall{"Is CallBase instruction?"}
+    IsCall -->|No| MoreInst{"More instructions?"}
+    IsCall -->|Yes| GetCallee["Get called function"]
+    GetCallee --> CheckName{"Callee is emergency_stop_check?"}
+    CheckName -->|Yes| SetTrue["emergencyStopFound = true"]
+    CheckName -->|No| MoreInst
     SetTrue --> MoreInst
-    MoreInst -- "Yes" --> ScanIR
-    MoreInst -- "No" --> PrintName["errs(): Function name"]
-    PrintName --> FlagCheck{"emergencyStopFound?"}
-    FlagCheck -- "Yes" --> PrintSafe["errs(): SAFE: Emergency stop check found."]
-    FlagCheck -- "No" --> PrintWarn["errs(): WARNING: Emergency stop check missing!"]
+    MoreInst -->|Yes| ScanIR
+    MoreInst -->|No| PrintName["Print function name to stderr"]
+    PrintName --> FlagCheck{"emergencyStopFound is true?"}
+    FlagCheck -->|Yes| PrintSafe["Print SAFE message"]
+    FlagCheck -->|No| PrintWarn["Print WARNING message"]
     PrintSafe --> NextFunc
     PrintWarn --> NextFunc
 ```
@@ -488,16 +489,14 @@ Inspection of the uploaded `robot.ll` (`164` lines, emitted by `Ubuntu clang ver
 
 ```mermaid
 flowchart TB
-    subgraph Safe["moveRobotSafely() — SAFE"]
-        direction TB
-        S1["Print: 'Safe robot movement.'"] --> S2["Call emergency_stop_check()"]
-        S2 --> S3["Call motor_command()"]
+    subgraph Safe [moveRobotSafely - SAFE]
+        S1["Print: Safe robot movement"] --> S2["Call emergency_stop_check"]
+        S2 --> S3["Call motor_command"]
     end
 
-    subgraph Unsafe["moveRobotUnsafe() — WARNING"]
-        direction TB
-        U1["Print: 'Robot movement without safety check.'"] --> U2["Missing emergency_stop_check()"]
-        U2 --> U3["Call motor_command()"]
+    subgraph Unsafe [moveRobotUnsafe - WARNING]
+        U1["Print: Robot movement without safety check"] --> U2["Missing emergency_stop_check"]
+        U2 --> U3["Call motor_command"]
     end
 ```
 
