@@ -1,0 +1,51 @@
+# Compiled LLVM pass plugins and shared libraries
+*.so
+*.so.*
+*.dylib
+*.dll
+
+# Compiled object files and static libraries
+*.o
+*.obj
+*.a
+*.lib
+
+# Executables and compiled outputs
+*.out
+*.exe
+/robot
+/RobotSafetyPass
+
+# Generated LLVM IR and bitcode
+# Note: remove or comment out `*.ll` (or run `git add -f robot.ll`)
+# if you intentionally want to track a reference IR snapshot.
+*.ll
+*.bc
+
+# Build directories and CMake artifacts
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+compile_commands.json
+
+# Debug symbols and core dumps
+*.dSYM/
+*.pdb
+*.ilk
+core
+core.*
+
+# Editor and IDE files
+.vscode/
+.idea/
+.clangd/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
